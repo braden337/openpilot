@@ -3,8 +3,7 @@ from collections.abc import Callable
 from openpilot.cereal import log
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.mici.widgets.qr_scanner import QRScannerDialog
-from openpilot.selfdrive.ui.qr_scanner import scan_blocked
+from openpilot.selfdrive.ui.mici.widgets.qr_scanner import qr_scan_callback
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr
 
@@ -234,7 +233,7 @@ class EsimUI(NavScroller):
     self._add_profile_btn = BigButton("add profile", "scan QR code")
     self._add_profile_btn.set_click_callback(self._on_add_profile)
     self._scroller.add_widget(self._add_profile_btn)
-    self._qr_dialog: QRScannerDialog[str] | None = None
+    self._scan_profile = qr_scan_callback(self._validate_lpa, self._on_qr_scanned, tr("not an LPA code"))
     self._installing_dialog: InstallingProfileDialog | None = None
 
     self._cellular_manager.on_profiles_updated = self._on_profiles_updated
@@ -298,15 +297,7 @@ class EsimUI(NavScroller):
     if ui_state.sm["deviceState"].networkType == log.DeviceState.NetworkType.none:
       gui_app.push_widget(BigDialog("", tr("Ensure you're connected to the internet and try again.")))
       return
-    if scan_blocked(ui_state):
-      return
-    if self._qr_dialog is None:
-      try:
-        self._qr_dialog = QRScannerDialog(self._validate_lpa, self._on_qr_scanned, tr("not an LPA code"))
-      except (RuntimeError, OSError):
-        gui_app.push_widget(BigDialog("", tr("camera unavailable")))
-        return
-    gui_app.push_widget(self._qr_dialog)
+    self._scan_profile()
 
   @staticmethod
   def _validate_lpa(data: str) -> str:

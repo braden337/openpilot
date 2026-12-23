@@ -81,6 +81,26 @@ class TestMiciWifiQR(unittest.TestCase):
         view._move_network_to_front("b")
         self.scroller.move_item.assert_called_with(len(prefix) + 1, len(prefix))
 
+  def test_scanner_retries_and_reuses_dialog(self):
+    self.enterContext(patch.object(scanner, "gui_app", self.app))
+    error = self.enterContext(patch.object(scanner, "BigDialog"))
+    dialog = Mock()
+    create = self.enterContext(patch.object(scanner, "QRScannerDialog", side_effect=[OSError(), dialog]))
+    scan = scanner.qr_scan_callback(parse_wifi_qr, Mock(), "invalid")
+    create.assert_not_called()
+    scan()
+    self.app.push_widget.assert_called_once_with(error.return_value)
+    scan()
+    self.app.push_widget.assert_called_with(dialog)
+    self.state.ignition = True
+    scan()
+    self.assertEqual(self.app.push_widget.call_count, 2)
+    self.state.ignition = False
+    scan()
+    self.assertEqual(self.app.push_widget.call_count, 3)
+    self.app.push_widget.assert_called_with(dialog)
+    self.assertEqual(create.call_count, 2)
+
   def test_scanner_routes_only_matching_payloads(self):
     wifi = "WIFI:S:Guest;;"
     lpa = "LPA:1$example.com$TEST"

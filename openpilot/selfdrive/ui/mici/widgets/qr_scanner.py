@@ -4,12 +4,31 @@ from collections.abc import Callable
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui.mici.onroad.cabin_camera_dialog import CabinCameraView
 from openpilot.selfdrive.ui.qr_scanner import CabinScanner, scan_blocked
-from openpilot.system.ui.widgets.nav_widget import NavWidget
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets.label import gui_label
+from openpilot.system.ui.widgets.nav_widget import NavWidget
+
+
+def qr_scan_callback[T](parse: Callable[[str], T], on_result: Callable[[T], None], invalid_message: str) -> Callable[[], None]:
+  # Create the VisionIPC subscriber on first use and reuse it across scans.
+  dialog: QRScannerDialog[T] | None = None
+
+  def open_scanner():
+    nonlocal dialog
+    if scan_blocked(ui_state):
+      return
+    if dialog is None:
+      try:
+        dialog = QRScannerDialog(parse, on_result, invalid_message)
+      except (RuntimeError, OSError):
+        gui_app.push_widget(BigDialog("", tr("camera unavailable")))
+        return
+    gui_app.push_widget(dialog)
+
+  return open_scanner
 
 
 class QRScannerDialog[T](NavWidget):
