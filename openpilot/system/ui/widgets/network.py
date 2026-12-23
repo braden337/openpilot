@@ -9,7 +9,7 @@ from openpilot.system.ui.lib.scroll_panel import GuiScrollPanel
 from openpilot.system.ui.lib.wifi_manager import WifiManager, SecurityType, Network, MeteredType, normalize_ssid
 from openpilot.system.ui.widgets import DialogResult, Widget
 from openpilot.system.ui.widgets.button import ButtonStyle, Button
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog
+from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
 from openpilot.system.ui.widgets.keyboard import Keyboard
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.scroller_tici import Scroller
@@ -455,6 +455,9 @@ class WifiManagerUI(Widget):
       self.state = UIState.NEEDS_AUTH
       self._state_network = network
       self._password_retry = True
+    else:
+      # A QR code can join a hidden network with no row to retry from.
+      gui_app.push_widget(alert_dialog(tr("Wrong Wi-Fi password")))
 
   def _on_activated(self):
     if self.state == UIState.CONNECTING:

@@ -67,6 +67,17 @@ class TestMiciWifiQR(unittest.TestCase):
     self.assertEqual(self.app.push_widget.call_count, 2)
     self.button.assert_called_with("connect", "replaces saved login")
 
+  def test_wrong_password_without_network_row(self):
+    view = Mock(_scroller=self.scroller, _networks={"Listed": Mock()})
+    row = Mock(spec=wifi_ui.WifiButton, network=Mock(ssid="Listed"))
+    self.scroller.items.extend([row, Mock(spec=wifi_ui.WifiButton, network=Mock(ssid="Hidden"))])
+    with patch.object(wifi_ui, "gui_app", self.app), patch.object(wifi_ui, "BigDialog") as error:
+      wifi_ui.WifiUIMici._on_need_auth(view, "Listed")
+      row.set_wrong_password.assert_called_once()
+      self.app.push_widget.assert_not_called()
+      wifi_ui.WifiUIMici._on_need_auth(view, "Hidden")
+      self.app.push_widget.assert_called_once_with(error.return_value)
+
   def test_list_order(self):
     with patch.object(wifi_ui, "ScanningButton", return_value=Mock()):
       for prefix in ([], [Mock()]):

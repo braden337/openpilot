@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from openpilot.selfdrive.ui.mici.widgets import button
 from openpilot.system.ui.lib import wifi_manager
 from openpilot.system.ui.lib.wifi_qr import parse_wifi_qr
-from openpilot.system.ui.widgets import DialogResult, scroller, wifi_qr
+from openpilot.system.ui.widgets import DialogResult, network, scroller, wifi_qr
 
 
 class TestWifiQRConfirmation(unittest.TestCase):
@@ -50,6 +50,21 @@ class TestWifiQRConfirmation(unittest.TestCase):
           self.approve()
           self.assertEqual(json.loads(self.server.recv(4096)), ["connect", "Test;AP", "pass;word", True])
           self.assert_no_request()
+
+  def test_hidden_wrong_password(self):
+    view = Mock(_networks=[])
+    self.manager.add_callbacks(need_auth=lambda ssid: network.WifiManagerUI._on_need_auth(view, ssid))
+    self.app.big_ui.return_value = True
+    wifi_qr.confirm_wifi_qr(self.manager, parse_wifi_qr("WIFI:S:Hidden;P:wrongpass;H:true;;"))
+    self.approve()
+    self.server.recv(4096)
+    self.server.send(json.dumps({"seen": 1, "wrong_password": "Hidden"}).encode())
+    self.app.push_widget.reset_mock()
+    with patch.object(network, "gui_app", self.app), patch.object(network, "alert_dialog") as error:
+      self.manager.process_callbacks()
+      self.app.push_widget.assert_called_once_with(error.return_value)
+      self.manager.process_callbacks()
+      error.assert_called_once()
 
   def test_ignition_after_replacement_warning(self):
     for big in (True, False):

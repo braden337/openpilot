@@ -4,7 +4,7 @@ import raylib_nb as rl
 from collections.abc import Callable
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigInputDialog, BigConfirmationDialog
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationDialog
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, LABEL_COLOR
 from openpilot.system.ui.lib.application import gui_app, MousePos, FontWeight
 from openpilot.system.ui.widgets import Widget
@@ -360,9 +360,10 @@ class WifiUIMici(NavScroller):
   def _on_need_auth(self, ssid, incorrect_password=True):
     if incorrect_password:
       for btn in self._scroller.items:
-        if isinstance(btn, WifiButton) and btn.network.ssid == ssid:
+        if isinstance(btn, WifiButton) and btn.network.ssid == ssid and ssid in self._networks:
           btn.set_wrong_password()
-          break
+          return
+      gui_app.push_widget(BigDialog("", "wrong Wi-Fi password"))
       return
 
     dlg = BigInputDialog("enter password...", "", minimum_length=8,
