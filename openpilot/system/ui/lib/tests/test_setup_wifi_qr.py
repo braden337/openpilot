@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from openpilot.system.ui import setup_wifi_qr as ui
+from openpilot.system.ui.lib.wifi_qr import WifiCredentials
 
 
 class TestSetupWifiScanner(unittest.TestCase):
@@ -43,7 +44,7 @@ class TestSetupWifiScanner(unittest.TestCase):
   def test_start_failure(self):
     self.camera.start.side_effect = OSError()
     self.dialog.show_event()
-    with patch.object(ui, "show_error") as error:
+    with patch.object(ui, "show_wifi_error") as error:
       self.dialog._render(ui.rl.Rectangle(0, 0, 2160, 1080))
       error.assert_called_once()
     self.camera.read.assert_not_called()
@@ -59,7 +60,7 @@ class TestSetupWifiScanner(unittest.TestCase):
 
   def test_invalid_then_valid(self):
     self.dialog.show_event()
-    with patch.object(self.dialog.decoder, "poll", side_effect=["invalid", "WIFI:S:Guest;;"]), patch.object(ui, "confirm") as confirm:
+    with patch.object(self.dialog.decoder, "poll", side_effect=["invalid", "WIFI:S:Guest;;"]), patch.object(ui, "confirm_wifi_qr") as confirm:
       self.dialog._render(ui.rl.Rectangle(0, 0, 2160, 1080))
       self.camera.close.assert_not_called()
       confirm.assert_not_called()
@@ -67,5 +68,5 @@ class TestSetupWifiScanner(unittest.TestCase):
       self.dialog._render(ui.rl.Rectangle(0, 0, 2160, 1080))
       self.camera.close.assert_called_once()
       self.assertIsNone(self.dialog.frame)
-      confirm.assert_called_once_with(self.dialog.manager, ui.WifiCredentials("Guest", ""))
+      confirm.assert_called_once_with(self.dialog.manager, WifiCredentials("Guest", ""))
       self.dialog.manager.connect_to_network.assert_not_called()

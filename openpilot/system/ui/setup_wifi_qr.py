@@ -7,57 +7,12 @@ from openpilot.system.ui.lib.application import TextAlignment, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.qr_scanner import QRScanner
 from openpilot.system.ui.lib.wifi_manager import WifiManager
-from openpilot.system.ui.lib.wifi_qr import WifiCredentials, parse_wifi_qr
+from openpilot.system.ui.lib.wifi_qr import parse_wifi_qr
 from openpilot.system.ui.setup_camera import SetupCamera
-from openpilot.system.ui.widgets import DialogResult, Widget
+from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.button import Button
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
 from openpilot.system.ui.widgets.label import gui_label
-
-
-def show_error(message: str):
-  if gui_app.big_ui():
-    gui_app.push_widget(alert_dialog(message))
-  else:
-    from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog
-    gui_app.push_widget(BigDialog("", message))
-
-
-def confirm(manager: WifiManager, credentials: WifiCredentials):
-  ssid = credentials.ssid
-  if ssid == manager.tethering_ssid:
-    show_error(tr("Cannot join this device’s own hotspot."))
-    return
-  saved = manager.is_connection_saved(ssid)
-
-  def connect():
-    if not saved and manager.is_connection_saved(ssid):
-      confirm(manager, credentials)
-      return
-    manager.connect_to_network(ssid, credentials.password, hidden=credentials.hidden)
-
-  if gui_app.big_ui():
-    text = tr('Connect to "{}"?').format(ssid)
-    if not credentials.password:
-      text += "\n" + tr("Open network")
-    if saved:
-      text += "\n" + tr("Joining this network will replace the saved connection.")
-    dialog = ConfirmDialog("", tr("Connect"), callback=lambda result: connect() if result == DialogResult.CONFIRM else None)
-    dialog.set_text(text)
-    gui_app.push_widget(dialog)
-  else:
-    from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton
-    from openpilot.system.ui.widgets.scroller import NavScroller
-
-    class Confirmation(NavScroller):
-      def __init__(self):
-        super().__init__()
-        network = GreyBigButton(ssid, tr("secured network") if credentials.password else tr("open network"), scroll=True)
-        button = BigButton(tr("connect"), tr("replaces saved login") if saved else "")
-        button.set_click_callback(lambda: self.dismiss(connect))
-        self._scroller.add_widgets([network, button])
-
-    gui_app.push_widget(Confirmation())
+from openpilot.system.ui.widgets.wifi_qr import confirm_wifi_qr, show_wifi_error
 
 
 class SetupWifiScanner(Widget):
@@ -110,7 +65,7 @@ class SetupWifiScanner(Widget):
     if self.closed:
       self.dismiss()
       if self.failed:
-        show_error(tr("Camera unavailable. Select a network to enter its password."))
+        show_wifi_error(tr("Camera unavailable. Select a network to enter its password."))
       return
     now = time.monotonic()
     try:
@@ -129,7 +84,7 @@ class SetupWifiScanner(Widget):
 
     if credentials is not None:
       self.dismiss()
-      confirm(self.manager, credentials)
+      confirm_wifi_qr(self.manager, credentials)
       return
     big = gui_app.big_ui()
     width, height, margin = (390, 110, 15) if big else (124, 50, 6)

@@ -3,7 +3,8 @@ from unittest.mock import Mock, patch
 
 from openpilot.selfdrive.ui.mici.layouts.settings.network import network_layout as layout, wifi_ui
 from openpilot.selfdrive.ui.mici.layouts.settings.network.esim_ui import EsimUI
-from openpilot.selfdrive.ui.mici.widgets import qr_scanner as scanner
+from openpilot.selfdrive.ui.mici.widgets import button, dialog as dialogs, qr_scanner as scanner
+from openpilot.system.ui.widgets import wifi_qr as qr
 from openpilot.system.ui.lib.wifi_qr import WifiCredentials, parse_wifi_qr
 
 
@@ -13,16 +14,18 @@ class TestMiciWifiQR(unittest.TestCase):
     self.enterContext(patch.object(layout, "ui_state", self.state))
     self.manager = Mock()
     self.manager.is_connection_saved.return_value = False
-    self.app = self.enterContext(patch.object(layout, "gui_app"))
-    self.enterContext(patch.object(layout, "tr", side_effect=lambda text: text))
-    self.card = self.enterContext(patch.object(layout, "GreyBigButton"))
-    self.button = self.enterContext(patch.object(layout, "BigButton"))
+    self.app = self.enterContext(patch.object(qr, "gui_app"))
+    self.app.big_ui.return_value = False
+    self.enterContext(patch.object(qr, "tr", side_effect=lambda text: text))
+    self.card = self.enterContext(patch.object(button, "GreyBigButton"))
+    self.button = self.enterContext(patch.object(button, "BigButton"))
     self.scroller = Mock(items=[])
     self.scroller.add_widget.side_effect = self.scroller.items.append
     self.enterContext(patch.object(layout.NavScroller, "__init__", lambda widget: setattr(widget, "_scroller", self.scroller)))
 
   def prompt(self, credentials):
-    dialog = layout.WifiQRConfirmation(self.manager, credentials)
+    layout.NetworkLayoutMici._confirm_wifi(Mock(_wifi_manager=self.manager), credentials)
+    dialog = self.app.push_widget.call_args.args[0]
     dialog.dismiss = Mock()
     self.button.return_value.set_click_callback.call_args.args[0]()
     self.manager.connect_to_network.assert_not_called()
@@ -31,7 +34,7 @@ class TestMiciWifiQR(unittest.TestCase):
   def test_own_hotspot(self):
     self.manager.tethering_ssid = "local"
     view = Mock(_wifi_manager=self.manager)
-    with patch.object(layout, "BigDialog") as alert:
+    with patch.object(dialogs, "BigDialog") as alert:
       layout.NetworkLayoutMici._confirm_wifi(view, WifiCredentials("local", ""))
       self.app.push_widget.assert_called_once_with(alert.return_value)
     self.manager.connect_to_network.assert_not_called()
@@ -61,7 +64,7 @@ class TestMiciWifiQR(unittest.TestCase):
     self.manager.is_connection_saved.return_value = True
     confirm()
     self.manager.connect_to_network.assert_not_called()
-    self.app.push_widget.assert_called_once()
+    self.assertEqual(self.app.push_widget.call_count, 2)
     self.button.assert_called_with("connect", "replaces saved login")
 
   def test_list_order(self):

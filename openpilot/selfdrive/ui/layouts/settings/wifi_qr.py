@@ -8,36 +8,10 @@ from openpilot.system.ui.lib.application import TextAlignment, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.wifi_manager import WifiManager
 from openpilot.system.ui.lib.wifi_qr import WifiCredentials, parse_wifi_qr
-from openpilot.system.ui.widgets import DialogResult
-from openpilot.system.ui.widgets.confirm_dialog import ConfirmDialog, alert_dialog
+from openpilot.system.ui.widgets.confirm_dialog import alert_dialog
 from openpilot.system.ui.widgets.label import gui_label
 from openpilot.system.ui.widgets.network import NavButton, NetworkUI, PanelType
-
-
-def confirm_connection(wifi_manager: WifiManager, credentials: WifiCredentials):
-  ssid = credentials.ssid
-  if ssid == wifi_manager.tethering_ssid:
-    gui_app.push_widget(alert_dialog(tr("Cannot join this device’s own hotspot.")))
-    return
-  saved = wifi_manager.is_connection_saved(ssid)
-  text = tr('Connect to "{}"?').format(ssid)
-  if not credentials.password:
-    text += "\n" + tr("Open network")
-  if saved:
-    text += "\n" + tr("Joining this network will replace the saved connection.")
-
-  def connect(result: DialogResult):
-    if result != DialogResult.CONFIRM or scan_blocked(ui_state):
-      return
-    if not saved and wifi_manager.is_connection_saved(ssid):
-      confirm_connection(wifi_manager, credentials)
-      return
-    wifi_manager.connect_to_network(ssid, credentials.password, hidden=credentials.hidden)
-
-  # Keep the SSID out of the dialog's HTML parser.
-  dialog = ConfirmDialog("", tr("Connect"), callback=connect)
-  dialog.set_text(text)
-  gui_app.push_widget(dialog)
+from openpilot.system.ui.widgets.wifi_qr import confirm_wifi_qr
 
 
 class WifiQRDialog(CameraView):
@@ -70,6 +44,9 @@ class WifiQRDialog(CameraView):
     self._scanner.stop()
     super().hide_event()
 
+  def _confirm_wifi(self, credentials: WifiCredentials):
+    confirm_wifi_qr(self._wifi_manager, credentials, blocked=lambda: scan_blocked(ui_state))
+
   def _camera_error(self):
     self.dismiss()
     gui_app.push_widget(alert_dialog(tr("Camera unavailable")))
@@ -97,7 +74,7 @@ class WifiQRDialog(CameraView):
     credentials = self._scanner.scan(self.frame, now, parse_wifi_qr)
     if credentials is not None:
       self.dismiss()
-      confirm_connection(self._wifi_manager, credentials)
+      self._confirm_wifi(credentials)
       return
 
     message = tr("Starting camera…") if self.frame is None else tr("Show a Wi-Fi QR code to the cabin camera")
