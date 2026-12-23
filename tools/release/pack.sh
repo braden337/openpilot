@@ -108,6 +108,10 @@ cp "$SRC/build/agnos-apps" "$OUT_DIR/updater"
 find "$DIST" -name '*.so*' -type f -exec strip --strip-unneeded {} +
 
 if [[ -n "$CAMERA_DIR" ]]; then
+  # First-boot images need the same networkd protocol as this UI, before openpilot is installed.
+  # The image starts the daemon as a separate service, never from the headless smoke test.
+  install -m 644 "$SRC/openpilot/system/networkd.py" "$DIST/networkd.py"
+  python -IB -c 'import runpy, sys; assert callable(runpy.run_path(sys.argv[1])["main"])' "$DIST/networkd.py"
   install -m 755 "$SRC/setup_camera" "$DIST/setup_camera"
   env -i DISABLE_ROAD=1 DISABLE_WIDE_ROAD=1 "$DIST/setup_camera" --check
 fi
