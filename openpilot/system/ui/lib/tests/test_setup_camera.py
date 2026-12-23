@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -26,7 +27,13 @@ class TestSetupCamera(unittest.TestCase):
     self.child = self.launch.return_value
     self.child.poll.return_value = None
     self.cam = camera.SetupCamera()
+    self.enterContext(patch.object(camera.SetupCamera, "_closing", None))
+    self.addCleanup(self.wait_for_cleanup)
     self.addCleanup(self.cam.close)
+
+  def wait_for_cleanup(self):
+    if camera.SetupCamera._closing is not None:
+      camera.SetupCamera._closing.result(timeout=5)
 
   def test_missing_helper(self):
     self.assertFalse(camera.camera_available())
@@ -48,10 +55,56 @@ class TestSetupCamera(unittest.TestCase):
     self.client.available_streams.return_value = {camera.CABIN}
     self.assertIs(self.cam.read(), self.client.return_value.recv.return_value)
     self.cam.close()
+    self.wait_for_cleanup()
     self.child.terminate.assert_called_once()
     self.assertFalse(kwargs["cwd"].exists())
     self.assertFalse((self.root / ("msgq_" + prefix)).exists())
     self.assertNotIn("OPENPILOT_PREFIX", os.environ)
+
+  def test_reopen_during_shutdown(self):
+    self.helper.touch(mode=0o755)
+    release = threading.Event()
+    self.addCleanup(release.set)
+    self.child.wait.side_effect = lambda timeout: release.wait(timeout)
+    self.cam.start()
+    self.cam.close()
+    self.assertNotIn("OPENPILOT_PREFIX", os.environ)
+    self.assertFalse(camera.SetupCamera._closing.done())
+    other = camera.SetupCamera()
+    self.addCleanup(other.close)
+    other.start()
+    self.assertIsNone(other.read())
+    self.launch.assert_called_once()
+    release.set()
+    self.wait_for_cleanup()
+    self.assertNotIn("OPENPILOT_PREFIX", os.environ)
+    self.client.available_streams.return_value = set()
+    self.assertIsNone(other.read())
+    self.assertEqual(self.launch.call_count, 2)
+
+  def test_cancel_while_waiting(self):
+    closing = camera.Future()
+    camera.SetupCamera._closing = closing
+    self.cam.start()
+    self.cam.close()
+    closing.set_result(None)
+    with self.assertRaisesRegex(RuntimeError, "Camera stopped"):
+      self.cam.read()
+    self.launch.assert_not_called()
+
+  def test_reap_timeout_prevents_overlap(self):
+    self.helper.touch(mode=0o755)
+    self.cam.start()
+    self.child.wait.side_effect = subprocess.TimeoutExpired("setup_camera", 2)
+    self.cam.close()
+    with self.assertRaises(subprocess.TimeoutExpired):
+      self.wait_for_cleanup()
+    with self.assertRaisesRegex(RuntimeError, "Previous camera did not stop"):
+      camera.SetupCamera().start()
+    self.launch.assert_called_once()
+    self.child.kill.assert_called_once()
+    self.assertEqual(self.child.wait.call_count, 2)
+    camera.SetupCamera._closing = None
 
   def test_launch_failure(self):
     self.helper.touch(mode=0o755)
@@ -72,4 +125,5 @@ class TestSetupCamera(unittest.TestCase):
     self.child.wait.side_effect = [subprocess.TimeoutExpired("setup_camera", 2), 0]
     self.cam.close()
     self.cam.close()
+    self.wait_for_cleanup()
     self.child.kill.assert_called_once()

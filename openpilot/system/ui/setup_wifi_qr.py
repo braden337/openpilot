@@ -122,7 +122,7 @@ class SetupWifiScanner(Widget):
         raise RuntimeError("Camera stalled")
       credentials = self.decoder.scan(frame, now, parse_wifi_qr)
       self.draw_preview(rect, frame is not None, now)
-    except (RuntimeError, OSError, BufferError, TypeError, ValueError):
+    except (ImportError, RuntimeError, OSError, BufferError, TypeError, ValueError):
       self.failed = True
       self.close()
       return
