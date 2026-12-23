@@ -1,0 +1,105 @@
+import unittest
+from unittest.mock import Mock, patch
+
+from openpilot.selfdrive.ui.mici.layouts.settings.network import network_layout as layout, wifi_ui
+from openpilot.selfdrive.ui.mici.layouts.settings.network.esim_ui import EsimUI
+from openpilot.selfdrive.ui.mici.widgets import qr_scanner as scanner
+from openpilot.system.ui.lib.wifi_qr import WifiCredentials, parse_wifi_qr
+
+
+class TestMiciWifiQR(unittest.TestCase):
+  def setUp(self):
+    self.state = self.enterContext(patch.object(scanner, "ui_state", started=False, ignition=False))
+    self.manager = Mock()
+    self.manager.is_connection_saved.return_value = False
+    self.app = self.enterContext(patch.object(layout, "gui_app"))
+    self.enterContext(patch.object(layout, "tr", side_effect=lambda text: text))
+    self.card = self.enterContext(patch.object(layout, "GreyBigButton"))
+    self.button = self.enterContext(patch.object(layout, "BigButton"))
+    self.scroller = Mock(items=[])
+    self.scroller.add_widget.side_effect = self.scroller.items.append
+    self.enterContext(patch.object(layout.NavScroller, "__init__", lambda widget: setattr(widget, "_scroller", self.scroller)))
+
+  def prompt(self, credentials):
+    dialog = layout.WifiQRConfirmation(self.manager, credentials)
+    dialog.dismiss = Mock()
+    self.button.return_value.set_click_callback.call_args.args[0]()
+    self.manager.connect_to_network.assert_not_called()
+    return dialog.dismiss.call_args.args[0]
+
+  def test_own_hotspot(self):
+    self.manager.tethering_ssid = "local"
+    view = Mock(_wifi_manager=self.manager)
+    with patch.object(layout, "BigDialog") as alert:
+      layout.NetworkLayoutMici._confirm_wifi(view, WifiCredentials("local", ""))
+      self.app.push_widget.assert_called_once_with(alert.return_value)
+    self.manager.connect_to_network.assert_not_called()
+
+  def test_hidden(self):
+    confirm = self.prompt(parse_wifi_qr("WIFI:S:Home;T:WPA;P:secret123;H:true;;"))
+    self.card.assert_called_once_with("Home", "secured network", scroll=True)
+    confirm()
+    self.manager.connect_to_network.assert_called_once_with("Home", "secret123", hidden=True)
+
+  def test_open_saved(self):
+    self.manager.is_connection_saved.return_value = True
+    confirm = self.prompt(WifiCredentials("Guest", ""))
+    self.card.assert_called_once_with("Guest", "open network", scroll=True)
+    self.button.assert_called_once_with("connect", "replaces saved login")
+    confirm()
+    self.manager.connect_to_network.assert_called_once_with("Guest", "", hidden=False)
+
+  def test_ignition_during_dismiss(self):
+    confirm = self.prompt(WifiCredentials("Guest", ""))
+    self.state.ignition = True
+    confirm()
+    self.manager.connect_to_network.assert_not_called()
+
+  def test_saved_while_prompt_open(self):
+    confirm = self.prompt(WifiCredentials("Guest", ""))
+    self.manager.is_connection_saved.return_value = True
+    confirm()
+    self.manager.connect_to_network.assert_not_called()
+    self.app.push_widget.assert_called_once()
+    self.button.assert_called_with("connect", "replaces saved login")
+
+  def test_list_order(self):
+    with patch.object(wifi_ui, "ScanningButton", return_value=Mock()):
+      for prefix in ([], [Mock()]):
+        self.scroller.items.clear()
+        view = wifi_ui.WifiUIMici(self.manager, *prefix)
+        buttons = [Mock(spec=wifi_ui.WifiButton, network=Mock(ssid=ssid)) for ssid in ("a", "b")]
+        self.scroller.items.extend(buttons)
+        view._networks = {btn.network.ssid: btn.network for btn in buttons}
+        view._update_buttons(re_sort=True)
+        view._update_buttons(re_sort=True)
+        self.assertEqual(self.scroller.items, [*prefix, *buttons, view._scanning_btn])
+        view._move_network_to_front("b")
+        self.scroller.move_item.assert_called_with(len(prefix) + 1, len(prefix))
+
+  def test_scanner_routes_only_matching_payloads(self):
+    wifi = "WIFI:S:Guest;;"
+    lpa = "LPA:1$example.com$TEST"
+    self.enterContext(patch.object(scanner.NavWidget, "__init__", return_value=None))
+    self.enterContext(patch.object(scanner.NavWidget, "_update_state"))
+    self.enterContext(patch.object(scanner.NavWidget, "is_dismissing", False))
+    self.enterContext(patch.object(scanner.NavWidget, "set_rect"))
+    self.enterContext(patch.object(scanner, "CabinCameraView"))
+    worker = self.enterContext(patch.object(scanner, "QRScanner")).return_value
+    app = self.enterContext(patch.object(scanner, "gui_app", width=536, height=240))
+    clock = self.enterContext(patch.object(scanner.rl, "get_time"))
+    for parse, valid, invalid in ((parse_wifi_qr, wifi, lpa), (EsimUI._validate_lpa, lpa, wifi)):
+      with self.subTest(valid=valid):
+        callback = Mock()
+        dialog = scanner.QRScannerDialog(parse, callback, "invalid")
+        dialog.dismiss = Mock()
+        app.get_active_widget.return_value = dialog
+        worker.poll.side_effect = [invalid, valid]
+        clock.return_value = 1.0
+        dialog._update_state()
+        dialog.dismiss.assert_not_called()
+        clock.return_value += dialog.INVALID_CODE_DURATION_S
+        dialog._update_state()
+        callback.assert_not_called()
+        dialog.dismiss.call_args.args[0]()
+        callback.assert_called_once_with(parse(valid))

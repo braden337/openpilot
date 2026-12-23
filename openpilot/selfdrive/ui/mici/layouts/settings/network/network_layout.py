@@ -1,13 +1,37 @@
 from openpilot.selfdrive.ui.mici.layouts.settings.network import EsimNetworkButton, WifiNetworkButton
 from openpilot.selfdrive.ui.mici.layouts.settings.network.esim_ui import EsimUI
 from openpilot.selfdrive.ui.mici.layouts.settings.network.wifi_ui import WifiUIMici
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle, BigParamControl, BigToggle
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigInputDialog
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton, BigMultiToggle, BigParamControl, BigToggle
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog
+from openpilot.selfdrive.ui.mici.widgets.qr_scanner import QRScannerDialog, scan_blocked
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.wifi_qr import WifiCredentials, parse_wifi_qr
 from openpilot.system.ui.lib.cellular_manager import CellularManager
 from openpilot.system.ui.lib.wifi_manager import WifiManager, Network, MeteredType
 from openpilot.system.ui.widgets.scroller import NavScroller
+
+
+class WifiQRConfirmation(NavScroller):
+  def __init__(self, manager: WifiManager, credentials: WifiCredentials):
+    super().__init__()
+    ssid = credentials.ssid
+    saved = manager.is_connection_saved(ssid)
+
+    def connect():
+      if scan_blocked():
+        return
+      if not saved and manager.is_connection_saved(ssid):
+        gui_app.push_widget(WifiQRConfirmation(manager, credentials))
+        return
+      manager.connect_to_network(ssid, credentials.password, hidden=credentials.hidden)
+
+    security = tr("secured network") if credentials.password else tr("open network")
+    network = GreyBigButton(ssid, security, scroll=True)
+    confirm = BigButton(tr("connect"), tr("replaces saved login") if saved else "")
+    confirm.set_click_callback(lambda: self.dismiss(connect))
+    self._scroller.add_widgets([network, confirm])
 
 
 class NetworkLayoutMici(NavScroller):
@@ -16,7 +40,11 @@ class NetworkLayoutMici(NavScroller):
 
     self._wifi_manager = WifiManager()
     self._wifi_manager.set_active(False)
-    self._wifi_ui = WifiUIMici(self._wifi_manager)
+    self._qr_dialog: QRScannerDialog[WifiCredentials] | None = None
+    scan_qr = BigButton(tr("scan QR code"), tr("join Wi-Fi"))
+    scan_qr.set_visible(lambda: not scan_blocked())
+    scan_qr.set_click_callback(self._scan_wifi)
+    self._wifi_ui = WifiUIMici(self._wifi_manager, scan_qr=scan_qr)
 
     self._wifi_manager.add_callbacks(
       networks_updated=self._on_network_updated,
@@ -127,6 +155,23 @@ class NetworkLayoutMici(NavScroller):
 
     gui_app.remove_nav_stack_tick(self._wifi_manager.process_callbacks)
     gui_app.remove_nav_stack_tick(self._cellular_manager.process_callbacks)
+
+  def _scan_wifi(self):
+    if scan_blocked():
+      return
+    if self._qr_dialog is None:
+      try:
+        self._qr_dialog = QRScannerDialog(parse_wifi_qr, self._confirm_wifi, tr("invalid Wi-Fi QR code"))
+      except (RuntimeError, OSError):
+        gui_app.push_widget(BigDialog("", tr("camera unavailable")))
+        return
+    gui_app.push_widget(self._qr_dialog)
+
+  def _confirm_wifi(self, credentials: WifiCredentials):
+    if credentials.ssid == self._wifi_manager.tethering_ssid:
+      gui_app.push_widget(BigDialog("", tr("cannot join this device’s own hotspot")))
+      return
+    gui_app.push_widget(WifiQRConfirmation(self._wifi_manager, credentials))
 
   def _edit_apn(self):
     def update_apn(apn: str):
