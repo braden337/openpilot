@@ -14,6 +14,8 @@ from openpilot.cereal import log
 from openpilot.common.hardware import HARDWARE
 from openpilot.system.ui.lib.scroll_panel import GuiScrollPanel
 from openpilot.system.ui.lib.application import gui_app, FontWeight, FONT_SCALE, TextAlignment, TextAlignmentVertical
+from openpilot.system.ui.setup_camera import camera_available
+from openpilot.system.ui.setup_wifi_qr import SetupWifiScanner
 from openpilot.system.ui.widgets import DialogResult, Widget
 from openpilot.system.ui.widgets.button import Button, ButtonStyle, ButtonRadio
 from openpilot.system.ui.widgets.keyboard import Keyboard
@@ -61,7 +63,10 @@ class Setup(Widget):
     self.download_url = ""
     self.download_progress = 0
     self.download_thread = None
-    self.wifi_ui = WifiManagerUI(WifiManager())
+    self._wifi_manager = WifiManager()
+    self.wifi_ui = WifiManagerUI(self._wifi_manager)
+    self._scan_qr = Button("Scan QR", lambda: gui_app.push_widget(SetupWifiScanner(self._wifi_manager)),
+                           button_style=ButtonStyle.PRIMARY) if camera_available() else None
     self.keyboard = Keyboard()
     self.selected_radio = None
     self.warning = gui_app.texture("icons/warning.png", 150, 150)
@@ -234,7 +239,13 @@ class Setup(Widget):
       self.network_check_thread.join()
 
   def render_network_setup(self, rect: rl.Rectangle):
-    self._network_setup_title_label.render(rl.Rectangle(rect.x + MARGIN, rect.y + MARGIN, rect.width - MARGIN * 2, TITLE_FONT_SIZE * FONT_SCALE))
+    header_height = TITLE_FONT_SIZE * FONT_SCALE
+    title_width = rect.width - 2 * MARGIN
+    if self._scan_qr is not None:
+      qr_width = 420
+      self._scan_qr.render(rl.Rectangle(rect.x + rect.width - MARGIN - qr_width, rect.y + MARGIN, qr_width, header_height))
+      title_width -= qr_width + BUTTON_SPACING
+    self._network_setup_title_label.render(rl.Rectangle(rect.x + MARGIN, rect.y + MARGIN, title_width, header_height))
 
     wifi_rect = rl.Rectangle(rect.x + MARGIN, rect.y + TITLE_FONT_SIZE * FONT_SCALE + MARGIN + 25, rect.width - MARGIN * 2,
                              rect.height - TITLE_FONT_SIZE * FONT_SCALE - 25 - BUTTON_HEIGHT - MARGIN * 3)
@@ -430,6 +441,9 @@ def main():
   except Exception as e:
     print(f"Setup error: {e}")
   finally:
+    active = gui_app.get_active_widget()
+    if isinstance(active, SetupWifiScanner):
+      active.close()
     gui_app.close()
 
 

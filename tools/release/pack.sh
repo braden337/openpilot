@@ -9,6 +9,23 @@ APPS="setup reset updater"
 
 ROOT=$(realpath "$(dirname "$0")/../..")
 
+# Build on an AGNOS builder with the native SCons environment, or supply its artifacts
+# to an ARM64 Linux packager. Desktop builds retain the manual Wi-Fi setup flow.
+CAMERA_DIR=${SETUP_CAMERA_DIR:-}
+if [[ $(uname -m) == aarch64 && -z "$CAMERA_DIR" ]]; then
+  if [[ ! -f /AGNOS || ! -c /dev/ion ]]; then
+    echo "ARM64 packaging needs SETUP_CAMERA_DIR from an AGNOS /dev/ion builder" >&2
+    exit 1
+  fi
+  suffix=$(python3 -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')
+  scons -C "$ROOT" --minimal -j2 openpilot/system/camerad/setup_camera \
+    "msgq_repo/msgq/_ipc$suffix" "msgq_repo/msgq/visionipc/_visionipc$suffix"
+  CAMERA_DIR="$ROOT"
+fi
+if [[ -n "$CAMERA_DIR" ]]; then
+  CAMERA_DIR=$(realpath "$CAMERA_DIR")
+fi
+
 # openpilot's deps from uv.lock, without the submodules (tinygrad, msgq, ...)
 VENV=${XDG_CACHE_HOME:-$HOME/.cache}/openpilot-pack/venv
 export UV_PROJECT_ENVIRONMENT="$VENV"
@@ -24,6 +41,7 @@ export PATH="$VENV/bin:$PATH"
 SRC=$(mktemp -d)
 trap 'rm -rf "$SRC"' EXIT
 tar -h -C "$ROOT" -cf - --exclude=__pycache__ --exclude='*.so' --exclude=openpilot/cereal/gen \
+  --exclude=openpilot/system/camerad/setup_camera \
   --exclude=openpilot/selfdrive/assets/training --exclude=openpilot/selfdrive/modeld/models \
   --exclude=openpilot/common/hardware/comma/updater \
   openpilot opendbc_repo/opendbc | tar -C "$SRC" -xf -
@@ -39,16 +57,38 @@ if compgen -G "$RAYLIB/_raylib_comma.*so" > /dev/null; then
   BACKENDS+=(--include-module=raylib_nb._raylib_comma "--include-data-files=$LIBDRM=raylib_nb/libdrm.so.2")
 fi
 
+if [[ -n "$CAMERA_DIR" ]]; then
+  # Use only the matching nanobind modules. Never inherit an installed msgq or PYTHONPATH.
+  suffix=$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')
+  mkdir -p msgq/visionipc
+  for file in __init__.py "_ipc$suffix" visionipc/__init__.py "visionipc/_visionipc$suffix"; do
+    cp "$CAMERA_DIR/msgq_repo/msgq/$file" "msgq/$file"
+  done
+  install -m 755 "$CAMERA_DIR/openpilot/system/camerad/setup_camera" "$SRC/setup_camera"
+  for binary in setup_camera "msgq/_ipc$suffix" "msgq/visionipc/_visionipc$suffix"; do
+    patchelf --remove-rpath "$binary"
+    strip --strip-unneeded "$binary"
+  done
+  python -c 'from msgq.visionipc import VisionIpcClient'
+  BACKENDS+=(--include-module=msgq._ipc --include-module=msgq.visionipc._visionipc)
+else
+  BACKENDS+=(--nofollow-import-to=msgq)
+fi
+
 MAINS=()
 for app in $APPS; do
   MAINS+=("--main=openpilot/system/ui/$app.py")
 done
-DATA=()
+DATA=(--include-data-files=openpilot/selfdrive/assets/emoji.npz=openpilot/selfdrive/assets/emoji.npz)
 for ext in png ttf otf fnt json capnp mo po; do
   DATA+=("--include-package-data=openpilot:*.$ext" "--include-package-data=opendbc.car:*.$ext")
 done
 
-# nuitka's zstd takes ~1GB per job, and comma devices have ~4GB
+# A single level-22 zstd worker can exhaust memory on a 3X running the UI.
+# Low-memory mode uses single-threaded level-3 compression for the updater.
+if [[ $(uname -m) == aarch64 ]]; then
+  BACKENDS+=(--low-memory)
+fi
 JOBS=$(awk -v cpus="$(nproc)" '/MemAvailable/ { jobs = int($2 / 1500000); print (jobs < 1 ? 1 : (jobs > cpus ? cpus : jobs)) }' /proc/meminfo)
 
 # pycapnp's compiled extension imports asyncio, which nuitka can't see
@@ -67,8 +107,17 @@ cp "$SRC/build/agnos-apps" "$OUT_DIR/updater"
 # debug symbols are most of the libraries' size
 find "$DIST" -name '*.so*' -type f -exec strip --strip-unneeded {} +
 
+if [[ -n "$CAMERA_DIR" ]]; then
+  install -m 755 "$SRC/setup_camera" "$DIST/setup_camera"
+  env -i DISABLE_ROAD=1 DISABLE_WIDE_ROAD=1 "$DIST/setup_camera" --check
+fi
+
 for app in $APPS; do
   ln -sfn agnos-apps "$DIST/$app"
+
+  if [[ "$app" == setup && -n "$CAMERA_DIR" ]]; then
+    (cd / && env -i RAYLIB_BACKEND=headless LC_ALL=C HOME="$SRC" timeout 15 "$DIST/setup" --check-qr)
+  fi
 
   # smoke test, without the build's python
   status=0
