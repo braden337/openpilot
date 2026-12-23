@@ -3,11 +3,16 @@ from openpilot.selfdrive.ui.mici.layouts.settings.network.esim_ui import EsimUI
 from openpilot.selfdrive.ui.mici.layouts.settings.network.wifi_ui import WifiUIMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiToggle, BigParamControl, BigToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigInputDialog
+from openpilot.selfdrive.ui.mici.widgets.qr_scanner import qr_scan_callback
+from openpilot.selfdrive.ui.qr_scanner import scan_blocked
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
+from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.wifi_qr import WifiCredentials, parse_wifi_qr
 from openpilot.system.ui.lib.cellular_manager import CellularManager
 from openpilot.system.ui.lib.wifi_manager import WifiManager, Network, MeteredType
 from openpilot.system.ui.widgets.scroller import NavScroller
+from openpilot.system.ui.widgets.wifi_qr import confirm_wifi_qr
 
 
 class NetworkLayoutMici(NavScroller):
@@ -16,7 +21,10 @@ class NetworkLayoutMici(NavScroller):
 
     self._wifi_manager = WifiManager()
     self._wifi_manager.set_active(False)
-    self._wifi_ui = WifiUIMici(self._wifi_manager)
+    scan_qr = BigButton(tr("scan QR code"), tr("join Wi-Fi"))
+    scan_qr.set_visible(lambda: not scan_blocked(ui_state))
+    scan_qr.set_click_callback(qr_scan_callback(parse_wifi_qr, self._confirm_wifi, tr("invalid Wi-Fi QR code")))
+    self._wifi_ui = WifiUIMici(self._wifi_manager, scan_qr=scan_qr)
 
     self._wifi_manager.add_callbacks(
       networks_updated=self._on_network_updated,
@@ -127,6 +135,9 @@ class NetworkLayoutMici(NavScroller):
 
     gui_app.remove_nav_stack_tick(self._wifi_manager.process_callbacks)
     gui_app.remove_nav_stack_tick(self._cellular_manager.process_callbacks)
+
+  def _confirm_wifi(self, credentials: WifiCredentials):
+    confirm_wifi_qr(self._wifi_manager, credentials, blocked=lambda: scan_blocked(ui_state))
 
   def _edit_apn(self):
     def update_apn(apn: str):

@@ -4,7 +4,7 @@ import raylib_nb as rl
 from collections.abc import Callable
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.mici.widgets.dialog import BigInputDialog, BigConfirmationDialog
+from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog, BigConfirmationDialog
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, LABEL_COLOR
 from openpilot.system.ui.lib.application import gui_app, MousePos, FontWeight
 from openpilot.system.ui.widgets import Widget
@@ -275,9 +275,12 @@ class ScanningButton(BigButton):
 
 
 class WifiUIMici(NavScroller):
-  def __init__(self, wifi_manager: WifiManager):
+  def __init__(self, wifi_manager: WifiManager, scan_qr: BigButton | None = None):
     super().__init__()
 
+    self._first_network = 1 if scan_qr is not None else 0
+    if scan_qr is not None:
+      self._scroller.add_widget(scan_qr)
     self._scanning_btn = ScanningButton()
 
     self._wifi_manager = wifi_manager
@@ -320,7 +323,7 @@ class WifiUIMici(NavScroller):
     if re_sort:
       # Remove stale buttons and sort to match scan order, preserving eager state
       btn_map = {btn.network.ssid: btn for btn in self._scroller.items if isinstance(btn, WifiButton)}
-      self._scroller.items[:] = [btn_map[ssid] for ssid in self._networks if ssid in btn_map]
+      self._scroller.items[self._first_network:] = [btn_map[ssid] for ssid in self._networks if ssid in btn_map]
     else:
       # Mark networks no longer in scan results (display handled by _update_state)
       for btn in self._scroller.items:
@@ -357,9 +360,10 @@ class WifiUIMici(NavScroller):
   def _on_need_auth(self, ssid, incorrect_password=True):
     if incorrect_password:
       for btn in self._scroller.items:
-        if isinstance(btn, WifiButton) and btn.network.ssid == ssid:
+        if isinstance(btn, WifiButton) and btn.network.ssid == ssid and ssid in self._networks:
           btn.set_wrong_password()
-          break
+          return
+      gui_app.push_widget(BigDialog("", "wrong Wi-Fi password"))
       return
 
     dlg = BigInputDialog("enter password...", "", minimum_length=8,
@@ -378,8 +382,8 @@ class WifiUIMici(NavScroller):
                           if isinstance(btn, WifiButton) and
                           btn.network.ssid == ssid), None) if ssid else None
 
-    if front_btn_idx is not None and front_btn_idx > 0:
-      self._scroller.move_item(front_btn_idx, 0)
+    if front_btn_idx is not None and front_btn_idx > self._first_network:
+      self._scroller.move_item(front_btn_idx, self._first_network)
 
       if scroll:
         # Scroll to the new position of the network

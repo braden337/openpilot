@@ -9,6 +9,14 @@ APPS="setup reset updater"
 
 ROOT=$(realpath "$(dirname "$0")/../..")
 
+# Optional native build tree for first-boot QR scanning. Build setup_camera and
+# both msgq extensions for the target camera backend and packaging Python ABI.
+# SETUP_CAMERA_DIR may point at this checkout or a separate matching build.
+CAMERA_DIR=${SETUP_CAMERA_DIR:-}
+if [[ -n "$CAMERA_DIR" ]]; then
+  CAMERA_DIR=$(realpath -e "$CAMERA_DIR")
+fi
+
 # openpilot's deps from uv.lock, without the submodules (tinygrad, msgq, ...)
 VENV=${XDG_CACHE_HOME:-$HOME/.cache}/openpilot-pack/venv
 export UV_PROJECT_ENVIRONMENT="$VENV"
@@ -24,6 +32,7 @@ export PATH="$VENV/bin:$PATH"
 SRC=$(mktemp -d)
 trap 'rm -rf "$SRC"' EXIT
 tar -h -C "$ROOT" -cf - --exclude=__pycache__ --exclude='*.so' --exclude=openpilot/cereal/gen \
+  --exclude=openpilot/system/camerad/setup_camera \
   --exclude=openpilot/selfdrive/assets/training --exclude=openpilot/selfdrive/modeld/models \
   --exclude=openpilot/common/hardware/comma/updater \
   openpilot opendbc_repo/opendbc | tar -C "$SRC" -xf -
@@ -39,11 +48,31 @@ if compgen -G "$RAYLIB/_raylib_comma.*so" > /dev/null; then
   BACKENDS+=(--include-module=raylib_nb._raylib_comma "--include-data-files=$LIBDRM=raylib_nb/libdrm.so.2")
 fi
 
+if [[ -n "$CAMERA_DIR" ]]; then
+  # Use only the matching nanobind modules. Never inherit an installed msgq or PYTHONPATH.
+  suffix=$(python -c 'import sysconfig; print(sysconfig.get_config_var("EXT_SUFFIX"))')
+  mkdir -p msgq/visionipc
+  for file in __init__.py "_ipc$suffix" visionipc/__init__.py "visionipc/_visionipc$suffix"; do
+    cp "$CAMERA_DIR/msgq_repo/msgq/$file" "msgq/$file"
+  done
+  install -m 755 "$CAMERA_DIR/openpilot/system/camerad/setup_camera" "$SRC/setup_camera"
+  for binary in setup_camera "msgq/_ipc$suffix" "msgq/visionipc/_visionipc$suffix"; do
+    patchelf --remove-rpath "$binary"
+    strip --strip-unneeded "$binary"
+  done
+  env -i DISABLE_ROAD=1 DISABLE_WIDE_ROAD=1 ./setup_camera --check
+  python -c 'from msgq.visionipc import VisionIpcClient'
+  BACKENDS+=(--include-module=msgq._ipc --include-module=msgq.visionipc._visionipc)
+else
+  echo "SETUP_CAMERA_DIR unset: building setup without Wi-Fi QR scanning"
+  BACKENDS+=(--nofollow-import-to=msgq)
+fi
+
 MAINS=()
 for app in $APPS; do
   MAINS+=("--main=openpilot/system/ui/$app.py")
 done
-DATA=()
+DATA=(--include-data-files=openpilot/selfdrive/assets/emoji.npz=openpilot/selfdrive/assets/emoji.npz)
 for ext in png ttf otf fnt json capnp mo po; do
   DATA+=("--include-package-data=openpilot:*.$ext" "--include-package-data=opendbc.car:*.$ext")
 done
@@ -69,6 +98,11 @@ find "$DIST" -name '*.so*' -type f -exec strip --strip-unneeded {} +
 
 for app in $APPS; do
   ln -sfn agnos-apps "$DIST/$app"
+
+  if [[ "$app" == setup && -n "$CAMERA_DIR" ]]; then
+    mv "$SRC/setup_camera" "$DIST/setup_camera"
+    (cd / && env -i RAYLIB_BACKEND=headless LC_ALL=C HOME="$SRC" timeout 15 "$DIST/setup" --check-qr)
+  fi
 
   # smoke test, without the build's python
   status=0
