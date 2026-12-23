@@ -17,6 +17,8 @@ from openpilot.common.realtime import config_realtime_process, set_core_affinity
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment, TextAlignmentVertical
 from openpilot.system.ui.lib.wifi_manager import WifiManager, ConnectStatus
+from openpilot.system.ui.setup_camera import camera_available
+from openpilot.system.ui.setup_wifi_qr import SetupWifiScanner
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.nav_widget import NavWidget
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -25,7 +27,7 @@ from openpilot.system.ui.widgets.slider import LargerSlider
 from openpilot.selfdrive.ui.mici.layouts.settings.network import WifiNetworkButton
 from openpilot.selfdrive.ui.mici.layouts.settings.network.wifi_ui import WifiUIMici
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigInputDialog, BigConfirmationCircleButton
-from openpilot.selfdrive.ui.mici.widgets.button import GreyBigButton, BigPillButton
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton, BigPillButton
 
 NetworkType = log.DeviceState.NetworkType
 
@@ -245,7 +247,7 @@ class FailedPage(NavScroller):
 
 class NetworkSetupPageBase(NavScroller):
   def __init__(self, network_monitor: NetworkConnectivityMonitor, continue_callback: Callable[[bool], None],
-               disable_connect_hint: bool = False):
+               disable_connect_hint: bool = False, *, enable_wifi_qr: bool = False):
     super().__init__()
 
     self._wifi_manager = WifiManager()
@@ -278,12 +280,12 @@ class NetworkSetupPageBase(NavScroller):
     self._continue_button = BigPillButton("install openpilot", green=True)
     self._continue_button.set_click_callback(lambda: continue_callback(self._custom_software))
 
-    self._scroller.add_widgets([
-      self._connect_button,
-      self._wifi_button,
-      self._continue_button,
-      self._waiting_button,
-    ])
+    self._scroller.add_widgets([self._connect_button, self._wifi_button])
+    if enable_wifi_qr and camera_available():
+      scan_qr = BigButton("Wi-Fi QR", "scan to join")
+      scan_qr.set_click_callback(lambda: gui_app.push_widget(SetupWifiScanner(self._wifi_manager)))
+      self._scroller.add_widget(scan_qr)
+    self._scroller.add_widgets([self._continue_button, self._waiting_button])
 
     gui_app.add_nav_stack_tick(self._nav_stack_tick)
 
@@ -377,8 +379,8 @@ class NetworkSetupPageBase(NavScroller):
 
 class NetworkSetupPage(NetworkSetupPageBase, NavScroller):
   def __init__(self, network_monitor: NetworkConnectivityMonitor, continue_callback: Callable[[bool], None],
-               back_callback: Callable[[], None] | None):
-    super().__init__(network_monitor, continue_callback)
+               back_callback: Callable[[], None] | None, *, enable_wifi_qr: bool = False):
+    super().__init__(network_monitor, continue_callback, enable_wifi_qr=enable_wifi_qr)
     self.set_back_callback(back_callback)
 
 
@@ -400,7 +402,8 @@ class Setup(Widget):
     self._start_page.set_click_callback(getting_started_button_callback)
     self._start_page.set_enabled(lambda: self.enabled)  # for nav stack
 
-    self._network_setup_page = NetworkSetupPage(self._network_monitor, self._network_setup_continue_callback, self._pop_to_software_selection)
+    self._network_setup_page = NetworkSetupPage(self._network_monitor, self._network_setup_continue_callback,
+                                                self._pop_to_software_selection, enable_wifi_qr=True)
 
     self._software_selection_page = SoftwareSelectionPage(self._push_network_setup, lambda: gui_app.push_widget(self._custom_software_warning_page))
 
@@ -541,6 +544,9 @@ def main():
   except Exception as e:
     print(f"Setup error: {e}")
   finally:
+    active = gui_app.get_active_widget()
+    if isinstance(active, SetupWifiScanner):
+      active.close()
     gui_app.close()
 
 
