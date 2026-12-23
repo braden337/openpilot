@@ -10,6 +10,7 @@ from openpilot.system.ui.lib.wifi_qr import WifiCredentials, parse_wifi_qr
 class TestMiciWifiQR(unittest.TestCase):
   def setUp(self):
     self.state = self.enterContext(patch.object(scanner, "ui_state", started=False, ignition=False))
+    self.enterContext(patch.object(layout, "ui_state", self.state))
     self.manager = Mock()
     self.manager.is_connection_saved.return_value = False
     self.app = self.enterContext(patch.object(layout, "gui_app"))
@@ -85,7 +86,6 @@ class TestMiciWifiQR(unittest.TestCase):
     self.enterContext(patch.object(scanner.NavWidget, "is_dismissing", False))
     self.enterContext(patch.object(scanner.NavWidget, "set_rect"))
     self.enterContext(patch.object(scanner, "CabinCameraView"))
-    worker = self.enterContext(patch.object(scanner, "QRScanner")).return_value
     app = self.enterContext(patch.object(scanner, "gui_app", width=536, height=240))
     clock = self.enterContext(patch.object(scanner.rl, "get_time"))
     for parse, valid, invalid in ((parse_wifi_qr, wifi, lpa), (EsimUI._validate_lpa, lpa, wifi)):
@@ -94,11 +94,14 @@ class TestMiciWifiQR(unittest.TestCase):
         dialog = scanner.QRScannerDialog(parse, callback, "invalid")
         dialog.dismiss = Mock()
         app.get_active_widget.return_value = dialog
-        worker.poll.side_effect = [invalid, valid]
+        worker = dialog._scanner
+        worker.start(1.0)
+        self.addCleanup(worker.stop)
+        self.enterContext(patch.object(worker, "poll", side_effect=[invalid, valid]))
         clock.return_value = 1.0
         dialog._update_state()
         dialog.dismiss.assert_not_called()
-        clock.return_value += dialog.INVALID_CODE_DURATION_S
+        clock.return_value += worker.INVALID_CODE_DURATION_S
         dialog._update_state()
         callback.assert_not_called()
         dialog.dismiss.call_args.args[0]()

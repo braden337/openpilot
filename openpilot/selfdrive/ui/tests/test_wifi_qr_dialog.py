@@ -30,8 +30,7 @@ class TestWifiQRDialog(unittest.TestCase):
   def test_covered_scanner(self):
     dialog = Mock()
     ui.WifiQRDialog._check_camera(dialog)
-    dialog._scanner.stop.assert_called_once()
-    self.assertIsNone(dialog.frame)
+    dialog._scanner.check.assert_called_once_with(unittest.mock.ANY, False)
 
   def test_hidden(self):
     connect = self.prompt("WIFI:T:WPA;S:Home;P:secret123;H:true;;")

@@ -3,7 +3,8 @@ from collections.abc import Callable
 from openpilot.cereal import log
 
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ui.mici.widgets.qr_scanner import QRScannerDialog, scan_blocked
+from openpilot.selfdrive.ui.mici.widgets.qr_scanner import QRScannerDialog
+from openpilot.selfdrive.ui.qr_scanner import scan_blocked
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.multilang import tr
 
@@ -297,7 +298,7 @@ class EsimUI(NavScroller):
     if ui_state.sm["deviceState"].networkType == log.DeviceState.NetworkType.none:
       gui_app.push_widget(BigDialog("", tr("Ensure you're connected to the internet and try again.")))
       return
-    if scan_blocked():
+    if scan_blocked(ui_state):
       return
     if self._qr_dialog is None:
       try:

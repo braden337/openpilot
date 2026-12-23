@@ -1,80 +1,63 @@
-from concurrent.futures import Future, ThreadPoolExecutor
+import atexit
 from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
-import numpy as np
-
-from openpilot.common import qrcode
+from openpilot.system.ui.lib.qr_scanner import QRScanner
 
 if TYPE_CHECKING:
-  from msgq.visionipc import VisionBuf
-  from openpilot.common.params import Params
+  from openpilot.selfdrive.ui.onroad.cameraview import CameraView
+  from openpilot.selfdrive.ui.ui_state import UIState
 
 
-# Serialize decodes even when a dialog is reopened before the previous decode finishes.
-_decoder = ThreadPoolExecutor(max_workers=1)
+def scan_blocked(state: "UIState") -> bool:
+  # Driver preview itself can delay the transition to started.
+  return state.started or state.ignition
 
 
-class QRScanner:
-  SCAN_INTERVAL_S = 0.25
-  TIMEOUT_S = 30.0
+class CabinScanner(QRScanner):
+  """Own only the camera requests made by this installed Wi-Fi or eSIM scan."""
 
-  def __init__(self, params: "Params | None"):
-    self._params = params
+  def __init__(self, state: "UIState", view: "CameraView"):
+    super().__init__()
+    self._state = state
+    self._view = view
     self._cleanup = ExitStack()
-    self._pending: Future[str | None] | None = None
-    self._deadline = 0.0
-    self._next_scan = 0.0
+    self.camera_error = False
 
   def start(self, now: float):
     self.stop()
-    if self._params is not None:  # Standalone setup owns its camera process.
-      with ExitStack() as cleanup:
-        for key in ("DisableDriverCameraIR", "IsDriverViewEnabled"):
-          if not self._params.get_bool(key):
-            cleanup.callback(self._params.put_bool, key, False, block=True)
-            self._params.put_bool(key, True, block=True)
-        self._cleanup = cleanup.pop_all()
-    self._deadline = now + self.TIMEOUT_S
-    self._next_scan = now
+    self.camera_error = False
+    if scan_blocked(self._state):
+      return
 
-  def stop(self):
-    self._deadline = 0.0
-    if self._pending is not None:
-      self._pending.cancel()
-      self._pending = None
-    self._cleanup.close()
+    client = self._view.client
+    if client is None:
+      raise RuntimeError("Camera closed")
+    if client.is_connected():
+      client.recv(timeout_ms=0)  # Discard a queued frame from the previous scan.
 
-  def active(self, now: float, started: bool) -> bool:
-    if started or now >= self._deadline:
+    params = self._state.params
+    with ExitStack() as cleanup:
+      for key in ("DisableDriverCameraIR", "IsDriverViewEnabled"):
+        if not params.get_bool(key):
+          cleanup.callback(params.put_bool, key, False, block=True)
+          params.put_bool(key, True, block=True)
+      super().start(now)
+      atexit.register(self.stop)
+      cleanup.callback(atexit.unregister, self.stop)
+      self._cleanup = cleanup.pop_all()
+
+  def check(self, now: float, visible: bool) -> bool:
+    # Navigation ticks continue even when an overlay suppresses rendering.
+    if not visible or scan_blocked(self._state):
+      self.camera_error = False
       self.stop()
       return False
-    return True
+    if self._deadline and now >= self._deadline:
+      self.camera_error = self._view.frame is None
+    return self.active(now)
 
-  def poll(self, frame: "VisionBuf | None", now: float) -> str | None:
-    """Collect a result on the UI thread or schedule one decode of the NV12 luma plane."""
-    if now >= self._deadline:
-      return None
-    if self._pending is not None:
-      if not self._pending.done():
-        return None
-      task, self._pending = self._pending, None
-      try:
-        return task.result()
-      except Exception:
-        # A bad frame must not crash the UI or expose the payload in a traceback.
-        return None
-
-    if frame is None or now < self._next_scan:
-      return None
-    self._next_scan = now + self.SCAN_INTERVAL_S
-    if not 0 < frame.width <= frame.stride or frame.height <= 0:
-      return None
-    try:
-      y = np.frombuffer(frame.data, dtype=np.uint8, count=frame.height * frame.stride)
-      # VisionIPC can recycle the buffer while the worker is decoding.
-      gray = y.reshape(frame.height, frame.stride)[:, :frame.width].copy()
-    except (BufferError, TypeError, ValueError):
-      return None
-    self._pending = _decoder.submit(qrcode.decode, gray)
-    return None
+  def stop(self):
+    super().stop()
+    self._view.frame = None
+    self._cleanup.close()

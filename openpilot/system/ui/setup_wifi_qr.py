@@ -3,9 +3,9 @@ import time
 import numpy as np
 import raylib_nb as rl
 
-from openpilot.selfdrive.ui.qr_scanner import QRScanner
 from openpilot.system.ui.lib.application import TextAlignment, gui_app
 from openpilot.system.ui.lib.multilang import tr
+from openpilot.system.ui.lib.qr_scanner import QRScanner
 from openpilot.system.ui.lib.wifi_manager import WifiManager
 from openpilot.system.ui.lib.wifi_qr import WifiCredentials, parse_wifi_qr
 from openpilot.system.ui.setup_camera import SetupCamera
@@ -65,11 +65,10 @@ class SetupWifiScanner(Widget):
     super().__init__()
     self.manager = manager
     self.camera = SetupCamera()
-    self.decoder = QRScanner(None)
+    self.decoder = QRScanner()
     self.cancel = self._child(Button(tr("Cancel"), self.dismiss, font_size=48 if gui_app.big_ui() else 28,
                                      text_padding=20 if gui_app.big_ui() else 8))
     self.frame = None
-    self.invalid_until = 0.
     self.failed = False
     self.closed = False
 
@@ -89,7 +88,7 @@ class SetupWifiScanner(Widget):
       self.close()
 
   def tick(self):
-    if gui_app.get_active_widget() is not self or not self.decoder.active(time.monotonic(), False):
+    if gui_app.get_active_widget() is not self or not self.decoder.active(time.monotonic()):
       self.close()
 
   def close(self):
@@ -121,22 +120,17 @@ class SetupWifiScanner(Widget):
         self.last_frame = now
       elif now - self.last_frame > (8 if self.frame is None else 3):
         raise RuntimeError("Camera stalled")
-      payload = self.decoder.poll(frame, now) if now >= self.invalid_until else None
+      credentials = self.decoder.scan(frame, now, parse_wifi_qr)
       self.draw_preview(rect, frame is not None, now)
     except (RuntimeError, OSError, BufferError, TypeError, ValueError):
       self.failed = True
       self.close()
       return
 
-    if payload is not None:
-      try:
-        credentials = parse_wifi_qr(payload)
-      except ValueError:
-        self.invalid_until = now + 1.5
-      else:
-        self.dismiss()
-        confirm(self.manager, credentials)
-        return
+    if credentials is not None:
+      self.dismiss()
+      confirm(self.manager, credentials)
+      return
     big = gui_app.big_ui()
     width, height, margin = (390, 110, 15) if big else (124, 50, 6)
     self.cancel.render(rl.Rectangle(rect.width - width - margin, margin, width, height))
@@ -153,7 +147,7 @@ class SetupWifiScanner(Widget):
       rl.cpu.target_raylib()
       rl.cpu.nv12(f.data, f.uv_offset, f.stride, f.width, f.height, dst, True, DISPLAY_CURVE, 256, fresh)
       message = tr("Show a Wi-Fi QR code to the cabin camera") if big else tr("Show Wi-Fi QR code")
-    if now < self.invalid_until:
+    if now < self.decoder.invalid_until:
       message = tr("Invalid Wi-Fi QR code")
     gui_label(rl.Rectangle(0, 0, rect.width - (420 if big else 136), bar), message,
               font_size=50 if big else 28, alignment=TextAlignment.CENTER)

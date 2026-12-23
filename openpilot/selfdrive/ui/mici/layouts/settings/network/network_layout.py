@@ -3,7 +3,8 @@ from openpilot.selfdrive.ui.mici.layouts.settings.network.esim_ui import EsimUI
 from openpilot.selfdrive.ui.mici.layouts.settings.network.wifi_ui import WifiUIMici
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton, GreyBigButton, BigMultiToggle, BigParamControl, BigToggle
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigDialog, BigInputDialog
-from openpilot.selfdrive.ui.mici.widgets.qr_scanner import QRScannerDialog, scan_blocked
+from openpilot.selfdrive.ui.mici.widgets.qr_scanner import QRScannerDialog
+from openpilot.selfdrive.ui.qr_scanner import scan_blocked
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr
@@ -20,7 +21,7 @@ class WifiQRConfirmation(NavScroller):
     saved = manager.is_connection_saved(ssid)
 
     def connect():
-      if scan_blocked():
+      if scan_blocked(ui_state):
         return
       if not saved and manager.is_connection_saved(ssid):
         gui_app.push_widget(WifiQRConfirmation(manager, credentials))
@@ -42,7 +43,7 @@ class NetworkLayoutMici(NavScroller):
     self._wifi_manager.set_active(False)
     self._qr_dialog: QRScannerDialog[WifiCredentials] | None = None
     scan_qr = BigButton(tr("scan QR code"), tr("join Wi-Fi"))
-    scan_qr.set_visible(lambda: not scan_blocked())
+    scan_qr.set_visible(lambda: not scan_blocked(ui_state))
     scan_qr.set_click_callback(self._scan_wifi)
     self._wifi_ui = WifiUIMici(self._wifi_manager, scan_qr=scan_qr)
 
@@ -157,7 +158,7 @@ class NetworkLayoutMici(NavScroller):
     gui_app.remove_nav_stack_tick(self._cellular_manager.process_callbacks)
 
   def _scan_wifi(self):
-    if scan_blocked():
+    if scan_blocked(ui_state):
       return
     if self._qr_dialog is None:
       try:
